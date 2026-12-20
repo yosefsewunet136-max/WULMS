@@ -1,0 +1,15 @@
+﻿# Ignore database folder (contains real user and lab data)
+data/
+
+# Ignore local backups
+backups/
+
+# Ignore Python cache
+__pycache__/
+*.pyc
+
+# Ignore temporary / patch scripts
+add_*.py
+clean_*.py
+fix_*.py
+check_*.py
