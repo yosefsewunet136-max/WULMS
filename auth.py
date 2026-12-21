@@ -1,4 +1,4 @@
-﻿import sqlite3
+import sqlite3
 import os
 import bcrypt
 
@@ -122,6 +122,7 @@ ALL_PERMISSIONS = [
     "activity.delete", "activity.usage",
     "report.view", "report.export",
     "user.manage",
+    "samples.view", "samples.create", "samples.edit", "samples.delete",
 ]
 
 ROLE_PERMISSIONS = {
@@ -135,9 +136,11 @@ ROLE_PERMISSIONS = {
         "consumable.stock",
         "activity.view", "activity.create", "activity.edit", "activity.usage",
         "report.view", "report.export",
+        "samples.view", "samples.create", "samples.edit",
     },
     "Viewer": {
         "report.view", "report.export",
+        "samples.view",
     },
 }
 
