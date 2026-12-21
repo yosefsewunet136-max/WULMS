@@ -30,3 +30,4 @@ write_app.py
 # OS
 .DS_Store
 Thumbs.db
+backups/*.zip
