@@ -118,6 +118,17 @@ from tests_module import (
 init_test_tables()
 seed_default_tests()
 
+# ---- Booking module (WU-ILMS Phase 4) ----
+from datetime import datetime as _bk_dt
+from booking_module import (
+    init_booking_tables, create_equipment_booking, create_lab_booking,
+    get_equipment_bookings, get_lab_bookings,
+    approve_booking, reject_booking, cancel_booking,
+    check_equipment_conflict, check_lab_conflict,
+    get_upcoming_bookings, BOOKING_STATUSES, LAB_LABELS as BKG_LAB_LABELS,
+)
+init_booking_tables()
+
 create_equipment_table()
 create_chemical_table()
 create_stock_transactions_table()
@@ -221,6 +232,7 @@ _module_perms = [
     ("Laboratory Activities", "activity.view"),
     ("Samples Management", "samples.view"),
     ("Test Management", "tests.view"),
+    ("Booking Management", "booking.view"),
     ("Reports", "report.view"),
     ("User Management", "user.manage"),
 ]
@@ -500,6 +512,164 @@ def test_management_page():
                         cancel_test_request(req["id"], user, "Cancelled during verification")
                         st.toast(f"{req['request_code']} cancelled")
                         st.rerun()
+
+
+def booking_management_page():
+    st.header("Booking Management")
+    user = st.session_state.get("fullname", "admin")
+    role = st.session_state.get("role", "Viewer")
+    can_approve = can("booking.approve")
+
+    tabs = st.tabs(["Book Equipment", "Book Laboratory", "Manage Bookings", "Calendar"])
+
+    # ============ TAB 1 — Book Equipment ============
+    with tabs[0]:
+        st.subheader("Reserve an Equipment Item")
+        eq_list = get_all_equipment() or []
+        if not eq_list:
+            st.info("No equipment registered yet. Go to Equipment Management to add some.")
+        else:
+            eq_options = {}
+            for eq in eq_list:
+                name = eq.get("equipment_name") or eq.get("name") or "Unnamed"
+                code = eq.get("equipment_id") or str(eq.get("id"))
+                lab = eq.get("laboratory", "")
+                label = f"{name} [{code}] — {lab}"
+                eq_options[label] = eq
+
+            with st.form("book_equipment_form"):
+                sel = st.selectbox("Select equipment", list(eq_options.keys()), key="bke_sel")
+                c1, c2 = st.columns(2)
+                d1 = c1.date_input("Date", key="bke_date")
+                t_start = c2.time_input("Start time", key="bke_tstart")
+                c3, c4 = st.columns(2)
+                t_end = c3.time_input("End time", key="bke_tend")
+                purpose = c4.text_input("Purpose", key="bke_purpose")
+                submitted = st.form_submit_button("Request Booking")
+
+                if submitted:
+                    eq = eq_options[sel]
+                    try:
+                        eq_pk = eq.get("id")
+                        eq_code = eq.get("equipment_id") or str(eq_pk)
+                        eq_name = eq.get("equipment_name") or eq.get("name") or "Equipment"
+                        eq_lab = eq.get("laboratory", "")
+                        start_dt = f"{d1} {t_start.strftime('%H:%M')}"
+                        end_dt = f"{d1} {t_end.strftime('%H:%M')}"
+                        res = create_equipment_booking(
+                            equipment_pk=eq_pk, equipment_code=eq_code,
+                            equipment_name=eq_name, laboratory=eq_lab,
+                            requested_by=user, purpose=purpose,
+                            start_at=start_dt, end_at=end_dt,
+                        )
+                        st.toast(f"Booking {res['booking_code']} created (pending approval)")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(str(e))
+
+    # ============ TAB 2 — Book Laboratory ============
+    with tabs[1]:
+        st.subheader("Reserve a Whole Laboratory")
+        with st.form("book_lab_form"):
+            lab_key = st.selectbox(
+                "Laboratory", list(BKG_LAB_LABELS.keys()),
+                format_func=lambda x: BKG_LAB_LABELS[x], key="bkl_lab"
+            )
+            c1, c2 = st.columns(2)
+            d1 = c1.date_input("Date", key="bkl_date")
+            t_start = c2.time_input("Start time", key="bkl_tstart")
+            c3, c4 = st.columns(2)
+            t_end = c3.time_input("End time", key="bkl_tend")
+            participants = c4.number_input("Expected participants", min_value=1, value=10, key="bkl_part")
+            purpose = st.text_area("Purpose / class", key="bkl_purpose")
+            submitted = st.form_submit_button("Request Lab Booking")
+
+            if submitted:
+                try:
+                    start_dt = f"{d1} {t_start.strftime('%H:%M')}"
+                    end_dt = f"{d1} {t_end.strftime('%H:%M')}"
+                    res = create_lab_booking(
+                        laboratory=lab_key, requested_by=user, purpose=purpose,
+                        expected_participants=participants,
+                        start_at=start_dt, end_at=end_dt,
+                    )
+                    st.toast(f"Booking {res['booking_code']} created (pending approval)")
+                    st.rerun()
+                except Exception as e:
+                    st.error(str(e))
+
+    # ============ TAB 3 — Manage Bookings ============
+    with tabs[2]:
+        st.subheader("Approve / Reject / Cancel Bookings")
+        c1, c2, c3 = st.columns(3)
+        kind = c1.selectbox("Type", ["equipment", "lab"], key="mng_kind")
+        f_status = c2.selectbox("Status filter", ["all"] + BOOKING_STATUSES, key="mng_status")
+        f_search = c3.text_input("Search", key="mng_search")
+
+        if kind == "equipment":
+            rows = get_equipment_bookings(
+                status=None if f_status == "all" else f_status,
+                search=f_search or None,
+            )
+        else:
+            rows = get_lab_bookings(
+                status=None if f_status == "all" else f_status,
+                search=f_search or None,
+            )
+
+        if not rows:
+            st.info("No bookings found.")
+        else:
+            for r in rows:
+                with st.container(border=True):
+                    if kind == "equipment":
+                        title = f"**{r['booking_code']}** — {r['equipment_name']} ({r.get('laboratory','')})"
+                    else:
+                        title = f"**{r['booking_code']}** — Lab: {r['laboratory']}"
+                    st.write(title)
+                    st.caption(
+                        f"By: {r['requested_by']} | {r['start_at']} → {r['end_at']} | "
+                        f"Status: **{r['status']}** | Purpose: {r.get('purpose') or '-'}"
+                    )
+                    if r["status"] == "pending" and can_approve:
+                        c_a, c_b = st.columns(2)
+                        if c_a.button("✅ Approve", key=f"app_{kind}_{r['id']}"):
+                            try:
+                                approve_booking(kind, r["id"], user)
+                                st.toast(f"{r['booking_code']} approved")
+                                st.rerun()
+                            except Exception as e:
+                                st.error(str(e))
+                        if c_b.button("❌ Reject", key=f"rej_{kind}_{r['id']}"):
+                            try:
+                                reject_booking(kind, r["id"], user, "Rejected by manager")
+                                st.toast(f"{r['booking_code']} rejected")
+                                st.rerun()
+                            except Exception as e:
+                                st.error(str(e))
+                    if r["status"] in ("pending", "approved") and r["requested_by"] == user:
+                        if st.button("Cancel Booking", key=f"cancel_{kind}_{r['id']}"):
+                            try:
+                                cancel_booking(kind, r["id"], user)
+                                st.toast(f"{r['booking_code']} cancelled")
+                                st.rerun()
+                            except Exception as e:
+                                st.error(str(e))
+
+    # ============ TAB 4 — Calendar ============
+    with tabs[3]:
+        st.subheader("Upcoming Bookings (next 14 days)")
+        upcoming = get_upcoming_bookings(days=14)
+        if not upcoming:
+            st.info("No upcoming bookings.")
+        else:
+            for u in upcoming:
+                icon = "🔧" if u["kind"] == "equipment" else "🏫"
+                st.write(
+                    f"{icon} **{u['booking_code']}** — {u['item']} | "
+                    f"{u['start_at']} → {u['end_at']} | "
+                    f"By {u['requested_by']} | Status: **{u['status']}**"
+                )
 
 
 if menu == "Dashboard":
@@ -1336,6 +1506,9 @@ elif menu == "Samples Management":
 
 elif menu == "Test Management":
     test_management_page()
+
+elif menu == "Booking Management":
+    booking_management_page()
 
 elif menu == "Reports":
     st.header("📊 Laboratory Reports")

@@ -124,6 +124,7 @@ ALL_PERMISSIONS = [
     "user.manage",
     "samples.view", "samples.create", "samples.edit", "samples.delete",
     "tests.view", "tests.create", "tests.request", "tests.result", "tests.verify",
+    "booking.view", "booking.request", "booking.approve", "booking.cancel",
 ]
 
 ROLE_PERMISSIONS = {
@@ -139,11 +140,13 @@ ROLE_PERMISSIONS = {
         "report.view", "report.export",
         "samples.view", "samples.create", "samples.edit",
         "tests.view", "tests.request", "tests.result",
+        "booking.view", "booking.request", "booking.cancel",
     },
     "Viewer": {
         "report.view", "report.export",
         "samples.view",
         "tests.view",
+        "booking.view",
     },
 }
 
