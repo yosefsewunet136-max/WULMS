@@ -1,4 +1,8 @@
 import streamlit as st
+
+DEVELOPER_NAME = "Yosef Sewunet"
+DEVELOPER_CREDENTIAL = "BSc Biotechnology, 4th Year"
+import auth as auth_mod
 import io
 import csv
 import os
@@ -26,6 +30,72 @@ from auth import (
     has_permission, get_role_permissions, ROLE_PERMISSIONS,
     ALL_PERMISSIONS, get_roles,
 )
+
+
+# =========================================================
+# Forgot Password UI helpers (WU-ILMS)
+# =========================================================
+def forgot_password_section():
+    with st.expander("🔑 Forgot Password?"):
+        st.caption("Submit a password reset request. An Administrator or Laboratory Manager will give you a temporary password.")
+        with st.form("forgot_password_form"):
+            fp_username = st.text_input("Your Username", key="fp_username")
+            fp_contact = st.text_input("Registered Email / Phone / Staff or Student ID", key="fp_contact")
+            fp_reason = st.text_area("Reason (optional)", key="fp_reason")
+            fp_submit = st.form_submit_button("Submit Reset Request")
+            if fp_submit:
+                if not fp_username.strip():
+                    st.warning("Please enter your username.")
+                else:
+                    try:
+                        res = auth_mod.create_password_reset_request(
+                            fp_username.strip(), fp_contact.strip(), fp_reason.strip()
+                        )
+                        st.toast(f"✅ Request submitted (ID #{res['id']}) for user **{res['username']}**. Contact ICT/Admin to receive a temporary password.")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Could not submit request: {e}")
+
+
+def password_reset_admin_panel():
+    try:
+        auth_mod.init_password_reset_table()
+        pending = auth_mod.get_password_reset_requests("pending")
+    except Exception as e:
+        st.error(f"Reset panel error: {e}")
+        return
+
+    st.subheader("🔑 Password Reset Requests")
+    if not pending:
+        st.info("No pending password reset requests.")
+        return
+
+    for req in pending:
+        with st.container(border=True):
+            st.write(f"**Request #{req['id']}** — Username: **{req['username']}**")
+            st.caption(f"Contact: {req.get('contact') or '—'} | Reason: {req.get('reason') or '—'} | Requested: {req.get('requested_at')}")
+            c1, c2 = st.columns(2)
+            if c1.button("Approve & Generate Temp Password", key=f"approve_reset_{req['id']}"):
+                try:
+                    out = auth_mod.approve_password_reset_request(
+                        req["id"], st.session_state.get("fullname", "admin")
+                    )
+                    st.toast(f"✅ Temporary password for **{out['username']}**: `{out['temp_password']}` — give this to the user.")
+                    st.rerun()
+                except Exception as e:
+                    st.error(str(e))
+            if c2.button("Reject", key=f"reject_reset_{req['id']}"):
+                try:
+                    auth_mod.reject_password_reset_request(
+                        req["id"], st.session_state.get("fullname", "admin"), "Rejected by admin"
+                    )
+                    st.warning("Request rejected.")
+                    st.rerun()
+                except Exception as e:
+                    st.error(str(e))
+
+
+
 ensure_default_admin()
 
 # ---- Samples module (WU-ILMS Phase 2) ----
@@ -35,6 +105,18 @@ from samples import (
     SAMPLE_STATUSES, SAMPLE_TYPES, SOURCE_TYPES, LAB_PREFIX, LAB_LABELS,
 )
 init_sample_tables()
+
+# ---- Tests module (WU-ILMS Phase 3) ----
+from tests_module import (
+    init_test_tables, seed_default_tests,
+    get_catalog, add_test_to_catalog, get_test_by_id,
+    add_test_request, get_test_requests, get_test_request,
+    start_test_request, add_test_result, get_results_for_request,
+    verify_test_request, cancel_test_request,
+    TEST_STATUSES, PRIORITIES,
+)
+init_test_tables()
+seed_default_tests()
 
 create_equipment_table()
 create_chemical_table()
@@ -77,6 +159,7 @@ def _show_login():
     with _c2:
         st.title("🔐 WULMS Login")
         st.caption("Wollo University — Laboratory Management System")
+        st.caption(f"👨‍💻 Developed by: **{DEVELOPER_NAME}** — {DEVELOPER_CREDENTIAL}")
         with st.form("login_form"):
             _u = st.text_input("Username", key="login_username")
             _p = st.text_input("Password", type="password", key="login_password")
@@ -92,6 +175,8 @@ def _show_login():
             else:
                 st.error("❌ Invalid username or password.")
         st.info("First run? Default admin → username: **admin** | password: **admin123** — change it after login.")
+
+    forgot_password_section()
 
 
 if not st.session_state.logged_in:
@@ -126,6 +211,7 @@ st.sidebar.caption(f"Role: **{st.session_state.role}**")
 if st.sidebar.button("🚪 Log out", use_container_width=True):
     _do_logout()
 st.sidebar.divider()
+st.sidebar.caption(f"👨‍💻 Developed by: **{DEVELOPER_NAME}** — {DEVELOPER_CREDENTIAL}")
 _module_perms = [
     ("Dashboard", None),
     ("Equipment Management", "equipment.view"),
@@ -134,6 +220,7 @@ _module_perms = [
     ("Consumables Management", "consumable.view"),
     ("Laboratory Activities", "activity.view"),
     ("Samples Management", "samples.view"),
+    ("Test Management", "tests.view"),
     ("Reports", "report.view"),
     ("User Management", "user.manage"),
 ]
@@ -187,7 +274,8 @@ def sample_management_page():
                         storage_condition=storage_cond,
                         priority=priority, notes=notes or None,
                     )
-                    st.success(f"Registered: **{result['sample_code']}**")
+                    st.toast(f"Registered: **{result['sample_code']}**")
+                    st.rerun()
                     st.session_state["last_sample_code"] = result["sample_code"]
                 except Exception as e:
                     st.error(f"Failed: {e}")
@@ -252,9 +340,166 @@ def sample_management_page():
             else:
                 try:
                     update_sample_status(code, new_status, user, comment or None)
-                    st.success(f"Sample {code} -> **{new_status}**")
+                    st.toast(f"Sample {code} -> **{new_status}**")
+                    st.rerun()
                 except Exception as e:
                     st.error(str(e))
+
+
+def test_management_page():
+    st.header("Test Management")
+    user = st.session_state.get("fullname", "admin")
+    tabs = st.tabs(["Test Catalog", "Request Test", "Results Entry", "Verify Results"])
+
+    with tabs[0]:
+        st.subheader("Test Catalog")
+        c1, c2 = st.columns(2)
+        f_lab = c1.selectbox("Filter lab", ["all"] + list(LAB_LABELS.keys()),
+            format_func=lambda x: "All" if x == "all" else LAB_LABELS[x], key="tcat_lab")
+        f_search = c2.text_input("Search tests", key="tcat_search")
+        rows = get_catalog(laboratory=None if f_lab == "all" else f_lab, search=f_search or None)
+        if rows:
+            st.dataframe(rows, use_container_width=True)
+        else:
+            st.info("No tests in catalog yet.")
+        with st.expander("Add new test to catalog"):
+            with st.form("add_test_form"):
+                tlab = st.selectbox("Laboratory", list(LAB_LABELS.keys()),
+                    format_func=lambda x: LAB_LABELS[x], key="tnew_lab")
+                c1, c2 = st.columns(2)
+                tname = c1.text_input("Test name", key="tnew_name")
+                tcode = c2.text_input("Test code (unique)", key="tnew_code")
+                c3, c4 = st.columns(2)
+                tcat = c3.text_input("Category", value="general", key="tnew_cat")
+                tunit = c4.text_input("Unit", value="", key="tnew_unit")
+                c5, c6 = st.columns(2)
+                tref = c5.text_input("Reference range", value="", key="tnew_ref")
+                thours = c6.number_input("Turnaround (hours)", min_value=1, value=24, key="tnew_hours")
+                treqv = st.checkbox("Requires verification", value=True, key="tnew_reqv")
+                if st.form_submit_button("Add Test"):
+                    if not tname or not tcode:
+                        st.warning("Name and code required.")
+                    else:
+                        ok = add_test_to_catalog(tlab, tname, tcode, tcat, tunit, tref, thours, treqv)
+                        if ok:
+                            st.toast(f"Added test {tcode}")
+                            st.rerun()
+                        else:
+                            st.error("Test code already exists.")
+
+    with tabs[1]:
+        st.subheader("Create Test Request for a Sample")
+        with st.form("request_test_form"):
+            sample_code = st.text_input("Sample code (e.g., VET-2026-0001)", key="treq_sample")
+            req_lab = st.selectbox("Laboratory", list(LAB_LABELS.keys()),
+                format_func=lambda x: LAB_LABELS[x], key="treq_lab")
+            cat_tests = get_catalog(laboratory=req_lab)
+            if cat_tests:
+                test_options = {f"{t['test_name']} ({t['test_code']})": t["id"] for t in cat_tests}
+                selected = st.selectbox("Test", list(test_options.keys()), key="treq_test")
+            else:
+                test_options = {}
+                st.info("No tests in this laboratory's catalog.")
+                selected = None
+            prio = st.selectbox("Priority", PRIORITIES, key="treq_prio")
+            assignee = st.text_input("Assign to (username, optional)", key="treq_assign")
+            notes = st.text_area("Notes (optional)", key="treq_notes")
+            if st.form_submit_button("Create Request"):
+                if not sample_code or not test_options:
+                    st.warning("Sample code and a valid test are required.")
+                else:
+                    tid = test_options[selected]
+                    res = add_test_request(sample_code, req_lab, tid, user, prio, assignee or None, notes or None)
+                    st.toast(f"Request {res['request_code']} created")
+                    st.rerun()
+
+        st.markdown("---")
+        st.subheader("Existing Requests")
+        c1, c2, c3 = st.columns(3)
+        rf_lab = c1.selectbox("Filter lab", ["all"] + list(LAB_LABELS.keys()),
+            format_func=lambda x: "All" if x == "all" else LAB_LABELS[x], key="treq_flab")
+        rf_status = c2.selectbox("Filter status", ["all"] + TEST_STATUSES, key="treq_fstatus")
+        rf_search = c3.text_input("Search", key="treq_fsearch")
+        reqs = get_test_requests(
+            laboratory=None if rf_lab == "all" else rf_lab,
+            status=None if rf_status == "all" else rf_status,
+            search=rf_search or None,
+        )
+        if reqs:
+            st.dataframe(reqs, use_container_width=True)
+        else:
+            st.info("No test requests found.")
+
+    with tabs[2]:
+        st.subheader("Enter Test Results")
+        st.caption("Enter request code from the table above")
+        req_code = st.text_input("Request code (TR-...)", key="res_reqcode")
+        if req_code:
+            all_reqs = get_test_requests(search=req_code)
+            match = [r for r in all_reqs if r["request_code"] == req_code.strip()]
+            if not match:
+                st.warning("No request found with that code.")
+            else:
+                req = match[0]
+                st.info(f"Sample: **{req['sample_code']}** | Test: **{req['test_name']}** | Status: **{req['status']}**")
+                if req["status"] == "pending":
+                    if st.button("Start Test", key=f"start_{req['id']}"):
+                        start_test_request(req["id"], user)
+                        st.toast("Test started")
+                        st.rerun()
+                elif req["status"] == "in_progress":
+                    with st.form("enter_result_form"):
+                        st.write(f"Unit: {req.get('unit') or '-'}  |  Reference: {req.get('reference_range') or '-'}")
+                        rval = st.text_input("Result value (numeric or text)", key="res_val")
+                        qval = st.text_input("Qualitative result (optional)", key="res_qval")
+                        interp = st.text_area("Interpretation (optional)", key="res_interp")
+                        c1, c2 = st.columns(2)
+                        abn = c1.checkbox("Abnormal?", key="res_abn")
+                        crit = c2.checkbox("Critical?", key="res_crit")
+                        if st.form_submit_button("Save Result"):
+                            try:
+                                out = add_test_result(
+                                    req["id"], user,
+                                    result_value=rval or None,
+                                    result_unit=req.get("unit") or None,
+                                    qualitative_result=qval or None,
+                                    reference_range=req.get("reference_range") or None,
+                                    is_abnormal=abn, is_critical=crit,
+                                    interpretation=interp or None,
+                                )
+                                st.toast(f"Result saved. Status: {out['status']}")
+                                st.rerun()
+                            except Exception as e:
+                                st.error(str(e))
+                else:
+                    st.info(f"This request is {req['status']} - no result entry needed.")
+                results = get_results_for_request(req["id"])
+                if results:
+                    st.write("**Existing results:**")
+                    st.dataframe(results, use_container_width=True)
+
+    with tabs[3]:
+        st.subheader("Verify Test Results")
+        pending_v = get_test_requests(status="awaiting_verification")
+        if not pending_v:
+            st.info("No results awaiting verification.")
+        else:
+            for req in pending_v:
+                with st.container(border=True):
+                    st.write(f"**{req['request_code']}** - Sample: {req['sample_code']} - Test: {req['test_name']}")
+                    st.caption(f"Lab: {req['laboratory']} | Priority: {req['priority']} | Assigned: {req['assigned_to'] or '-'}")
+                    results = get_results_for_request(req["id"])
+                    if results:
+                        st.dataframe(results, use_container_width=True)
+                    c1, c2 = st.columns(2)
+                    if c1.button("Verify & Complete", key=f"verify_{req['id']}"):
+                        verify_test_request(req["id"], user)
+                        st.toast(f"{req['request_code']} verified")
+                        st.rerun()
+                    if c2.button("Cancel Request", key=f"cancel_{req['id']}"):
+                        cancel_test_request(req["id"], user, "Cancelled during verification")
+                        st.toast(f"{req['request_code']} cancelled")
+                        st.rerun()
 
 
 if menu == "Dashboard":
@@ -303,7 +548,8 @@ if menu == "Dashboard":
                 ms = item["min_stock"] if item["min_stock"] is not None else 5.0
                 st.warning(f"🟡 **LOW:** {item['consumable_name']} ({item['consumable_id']}) — {item['quantity']} {item['unit']} (min: {ms} {item['unit']})")
     else:
-        st.success("✅ All chemicals and consumables are above minimum stock levels.")
+        st.toast("✅ All chemicals and consumables are above minimum stock levels.")
+        st.rerun()
 
 # ============================================================
 # EQUIPMENT MANAGEMENT
@@ -326,7 +572,8 @@ elif menu == "Equipment Management":
         if sub:
             if en.strip() and ei.strip():
                 if add_equipment(en.strip(), ei.strip(), lab, int(qty), cond):
-                    st.success("Equipment registered successfully!")
+                    st.toast("Equipment registered successfully!")
+                    st.rerun()
                 else:
                     st.error(f"Equipment ID '{ei}' already exists.")
             else:
@@ -355,7 +602,7 @@ elif menu == "Equipment Management":
                 if not nn.strip() or not ni.strip():
                     st.error("Name and ID are required.")
                 elif update_equipment(sid, nn.strip(), ni.strip(), nl, int(nq), nc):
-                    st.success(f"Equipment '{ni}' updated.")
+                    st.toast(f"Equipment '{ni}' updated.")
                     st.rerun()
                 else:
                     st.error(f"Could not update — ID '{ni}' is already used.")
@@ -375,7 +622,7 @@ elif menu == "Equipment Management":
                 st.info("🔒 Your role cannot delete records.")
             if st.button("🗑️ Delete Equipment", type="primary", disabled=(not conf) or (not can("equipment.delete")), key="eq_del_btn"):
                 if delete_equipment(sid):
-                    st.success(f"Deleted '{sid}'.")
+                    st.toast(f"Deleted '{sid}'.")
                     st.rerun()
                 else:
                     st.error(f"Could not delete '{sid}'.")
@@ -425,7 +672,8 @@ elif menu == "Chemical Management":
         if sub:
             if cn.strip() and ci.strip():
                 if add_chemical(cn.strip(), ci.strip(), lab, float(qty), unit, haz, cond, float(ms)):
-                    st.success("Chemical registered successfully!")
+                    st.toast("Chemical registered successfully!")
+                    st.rerun()
                 else:
                     st.error(f"Chemical ID '{ci}' already exists.")
             else:
@@ -463,7 +711,7 @@ elif menu == "Chemical Management":
                 if not nn.strip() or not ni.strip():
                     st.error("Name and ID are required.")
                 elif update_chemical(sid, nn.strip(), ni.strip(), nl, float(nq), nu, nh, nc, float(nm)):
-                    st.success(f"Chemical '{ni}' updated.")
+                    st.toast(f"Chemical '{ni}' updated.")
                     st.rerun()
                 else:
                     st.error(f"Could not update — ID '{ni}' is already used.")
@@ -483,7 +731,7 @@ elif menu == "Chemical Management":
                 st.info("🔒 Your role cannot delete records.")
             if st.button("🗑️ Delete Chemical", type="primary", disabled=(not conf) or (not can("chemical.delete")), key="ch_del_btn"):
                 if delete_chemical(sid):
-                    st.success(f"Deleted '{sid}'.")
+                    st.toast(f"Deleted '{sid}'.")
                     st.rerun()
                 else:
                     st.error(f"Could not delete '{sid}'.")
@@ -562,7 +810,7 @@ elif menu == "Stock Management":
                 if ibt:
                     ok, msg = add_stock_movement(sid, "IN", float(iq), ir or "Restock", ib or "Unknown")
                     if ok:
-                        st.success(msg)
+                        st.toast(msg)
                         st.rerun()
                     else:
                         st.error(msg)
@@ -577,7 +825,7 @@ elif menu == "Stock Management":
                 if obt:
                     ok, msg = add_stock_movement(sid, "OUT", float(oq), orr or "Usage", ob or "Unknown")
                     if ok:
-                        st.success(msg)
+                        st.toast(msg)
                         st.rerun()
                     else:
                         st.error(msg)
@@ -640,7 +888,8 @@ elif menu == "Stock Management":
     with tab_alerts:
         st.subheader("⚠️ Chemical Stock Alerts")
         if not low_stock:
-            st.success("✅ All chemicals are above their minimum stock levels.")
+            st.toast("✅ All chemicals are above their minimum stock levels.")
+            st.rerun()
         else:
             st.warning(f"**{len(low_stock)} chemical(s)** need attention:")
             for item in low_stock:
@@ -678,7 +927,8 @@ elif menu == "Consumables Management":
         if sub:
             if cn.strip() and ci.strip():
                 if add_consumable(cn.strip(), ci.strip(), lab, float(qty), unit, cat, cond, float(ms)):
-                    st.success(f"Consumable '{cn}' registered.")
+                    st.toast(f"Consumable '{cn}' registered.")
+                    st.rerun()
                 else:
                     st.error(f"Consumable ID '{ci}' already exists.")
             else:
@@ -716,7 +966,7 @@ elif menu == "Consumables Management":
                 if not nn.strip() or not ni.strip():
                     st.error("Name and ID are required.")
                 elif update_consumable(sid, nn.strip(), ni.strip(), nl, float(nq), nu, ncat, nc, float(nm)):
-                    st.success(f"Consumable '{ni}' updated.")
+                    st.toast(f"Consumable '{ni}' updated.")
                     st.rerun()
                 else:
                     st.error(f"Could not update — ID '{ni}' is already used.")
@@ -736,7 +986,7 @@ elif menu == "Consumables Management":
                 st.info("🔒 Your role cannot delete records.")
             if st.button("🗑️ Delete Consumable", type="primary", disabled=(not conf) or (not can("consumable.delete")), key="cn_del_btn"):
                 if delete_consumable(sid):
-                    st.success(f"Deleted '{sid}'.")
+                    st.toast(f"Deleted '{sid}'.")
                     st.rerun()
                 else:
                     st.error(f"Could not delete '{sid}'.")
@@ -794,7 +1044,7 @@ elif menu == "Consumables Management":
                 if ibt:
                     ok, msg = add_consumable_stock_movement(sid, "IN", float(iq), ir or "Restock", ib or "Unknown")
                     if ok:
-                        st.success(msg)
+                        st.toast(msg)
                         st.rerun()
                     else:
                         st.error(msg)
@@ -808,7 +1058,7 @@ elif menu == "Consumables Management":
                 if obt:
                     ok, msg = add_consumable_stock_movement(sid, "OUT", float(oq), orr or "Usage", ob or "Unknown")
                     if ok:
-                        st.success(msg)
+                        st.toast(msg)
                         st.rerun()
                     else:
                         st.error(msg)
@@ -857,7 +1107,8 @@ elif menu == "Laboratory Activities":
                                   desc.strip(), ", ".join(chu), ", ".join(cnu),
                                   ", ".join(equ), stat)
                 if ok:
-                    st.success(f"✅ Activity '{at}' logged.")
+                    st.toast(f"✅ Activity '{at}' logged.")
+                    st.rerun()
                 else:
                     st.error(f"Activity code '{ac}' already exists.")
             else:
@@ -921,7 +1172,7 @@ elif menu == "Laboratory Activities":
                                          nr.strip(), nl, nd2.strip(), ", ".join(nchu),
                                          ", ".join(ncnu), ", ".join(nequ), nstat)
                     if ok:
-                        st.success(f"Activity '{nc}' updated.")
+                        st.toast(f"Activity '{nc}' updated.")
                         st.rerun()
                     else:
                         st.error(f"Could not update — code '{nc}' may already be used.")
@@ -933,7 +1184,7 @@ elif menu == "Laboratory Activities":
                 st.info("🔒 Your role cannot delete records.")
             if st.button("🗑️ Delete Activity", type="primary", disabled=(not conf) or (not can("activity.delete")), key="act_del_btn"):
                 if delete_activity(code):
-                    st.success(f"Deleted '{code}'.")
+                    st.toast(f"Deleted '{code}'.")
                     st.rerun()
                 else:
                     st.error(f"Could not delete '{code}'.")
@@ -973,7 +1224,7 @@ elif menu == "Laboratory Activities":
                 else:
                     ok, msg = add_consumable_stock_movement(iid, "OUT", float(qty), rs or rd, ar or "Unknown")
                 if ok:
-                    st.success(msg)
+                    st.toast(msg)
                     st.rerun()
                 else:
                     st.error(msg)
@@ -982,6 +1233,7 @@ elif menu == "Laboratory Activities":
 # REPORTS
 # ============================================================
 elif menu == "User Management":
+    password_reset_admin_panel()
 
     st.header("👥 User Management")
     st.caption("Create, manage, and remove WULMS user accounts.")
@@ -1013,7 +1265,7 @@ elif menu == "User Management":
         if _sub:
             if _nu.strip() and _npw.strip():
                 if create_user(_nu.strip(), _npw, _nr, _nf.strip()):
-                    st.success(f"✅ User '{_nu}' created with role **{_nr}**.")
+                    st.toast(f"✅ User '{_nu}' created with role **{_nr}**.")
                     st.rerun()
                 else:
                     st.error(f"Username '{_nu}' already exists.")
@@ -1032,7 +1284,8 @@ elif menu == "User Management":
             if st.button("Update Password", key="pw_btn", type="primary"):
                 if _npw2.strip():
                     if update_password(_tu, _npw2):
-                        st.success(f"✅ Password updated for '{_tu}'.")
+                        st.toast(f"✅ Password updated for '{_tu}'.")
+                        st.rerun()
                     else:
                         st.error("Could not update password.")
                 else:
@@ -1058,7 +1311,7 @@ elif menu == "User Management":
                 if st.button("🗑️ Delete User", type="primary",
                              disabled=not _conf, key="del_user_btn"):
                     if delete_user(_du):
-                        st.success(f"Deleted user '{_du}'.")
+                        st.toast(f"Deleted user '{_du}'.")
                         st.rerun()
                     else:
                         st.error("Could not delete user.")
@@ -1080,6 +1333,9 @@ elif menu == "User Management":
 
 elif menu == "Samples Management":
     sample_management_page()
+
+elif menu == "Test Management":
+    test_management_page()
 
 elif menu == "Reports":
     st.header("📊 Laboratory Reports")

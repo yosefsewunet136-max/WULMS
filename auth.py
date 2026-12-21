@@ -123,6 +123,7 @@ ALL_PERMISSIONS = [
     "report.view", "report.export",
     "user.manage",
     "samples.view", "samples.create", "samples.edit", "samples.delete",
+    "tests.view", "tests.create", "tests.request", "tests.result", "tests.verify",
 ]
 
 ROLE_PERMISSIONS = {
@@ -137,10 +138,12 @@ ROLE_PERMISSIONS = {
         "activity.view", "activity.create", "activity.edit", "activity.usage",
         "report.view", "report.export",
         "samples.view", "samples.create", "samples.edit",
+        "tests.view", "tests.request", "tests.result",
     },
     "Viewer": {
         "report.view", "report.export",
         "samples.view",
+        "tests.view",
     },
 }
 
@@ -155,3 +158,155 @@ def get_role_permissions(role):
 
 def get_roles():
     return ["Admin", "Manager", "Staff", "Viewer"]
+
+
+# =========================================================
+# Password Reset Requests (WU-ILMS Forgot Password)
+# =========================================================
+import sqlite3 as _sqlite3_reset
+import secrets as _secrets_reset
+import string as _string_reset
+import inspect as _inspect_reset
+
+def _reset_conn():
+    # Find auth.db path used by auth.py
+    db_path = "data/auth.db"
+    if "AUTH_DB" in globals():
+        try:
+            db_path = AUTH_DB
+        except Exception:
+            pass
+    os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
+    conn = _sqlite3_reset.connect(db_path)
+    conn.row_factory = _sqlite3_reset.Row
+    return conn
+
+def init_password_reset_table():
+    conn = _reset_conn()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS password_reset_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            contact TEXT,
+            reason TEXT,
+            status TEXT DEFAULT 'pending',
+            requested_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            handled_by TEXT,
+            handled_at TEXT,
+            temp_password TEXT,
+            note TEXT
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+def create_password_reset_request(username, contact="", reason=""):
+    init_password_reset_table()
+    conn = _reset_conn()
+    cur = conn.cursor()
+    cur.execute("""
+        INSERT INTO password_reset_requests (username, contact, reason)
+        VALUES (?, ?, ?)
+    """, (username.strip(), contact.strip(), reason.strip()))
+    rid = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return {"id": rid, "username": username}
+
+def get_password_reset_requests(status="pending"):
+    init_password_reset_table()
+    conn = _reset_conn()
+    if status and status != "all":
+        rows = conn.execute(
+            "SELECT * FROM password_reset_requests WHERE status=? ORDER BY id DESC",
+            (status,)
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM password_reset_requests ORDER BY id DESC"
+        ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+def _set_user_password_in_db(username, new_password):
+    """Use existing update_password() if possible; otherwise update users table directly."""
+    try:
+        sig = _inspect_reset.signature(update_password)
+        params = list(sig.parameters.keys())
+        if len(params) >= 2:
+            first, second = params[0], params[1]
+            if "user" in first.lower() or "name" in first.lower():
+                update_password(username, new_password)
+            else:
+                # maybe expects user_id first; look up id
+                conn = _reset_conn()
+                cols = [r[1] for r in conn.execute("PRAGMA table_info(users)")]
+                uname_col = "username" if "username" in cols else ("user_name" if "user_name" in cols else cols[1])
+                row = conn.execute(f"SELECT id FROM users WHERE {uname_col}=?", (username,)).fetchone()
+                conn.close()
+                if row:
+                    update_password(row["id"], new_password)
+                else:
+                    raise ValueError(f"User {username} not found")
+            return
+    except Exception:
+        pass
+
+    # Fallback: direct update if update_password signature is unusual
+    conn = _reset_conn()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)")]
+    uname_col = "username" if "username" in cols else ("user_name" if "user_name" in cols else None)
+    pass_col = "password" if "password" in cols else ("password_hash" if "password_hash" in cols else None)
+    if not uname_col or not pass_col:
+        conn.close()
+        raise ValueError("Cannot determine username/password columns in users table")
+    # Try hashing via auth module's internal method if present
+    hashed = new_password
+    for fn_name in ("hash_password", "_hash_password", "make_password_hash"):
+        if fn_name in globals():
+            try:
+                hashed = globals()[fn_name](new_password)
+                break
+            except Exception:
+                pass
+    conn.execute(f"UPDATE users SET {pass_col}=? WHERE {uname_col}=?", (hashed, username))
+    conn.commit()
+    conn.close()
+
+def approve_password_reset_request(request_id, handled_by="admin"):
+    init_password_reset_table()
+    conn = _reset_conn()
+    row = conn.execute("SELECT * FROM password_reset_requests WHERE id=?", (request_id,)).fetchone()
+    conn.close()
+    if not row:
+        raise ValueError("Reset request not found")
+    if row["status"] != "pending":
+        raise ValueError(f"Request already {row['status']}")
+
+    # Generate temp password like WU-AB12CD
+    alphabet = _string_reset.ascii_uppercase + _string_reset.digits
+    temp_pw = "WU-" + "".join(_secrets_reset.choice(alphabet) for _ in range(6))
+
+    _set_user_password_in_db(row["username"], temp_pw)
+
+    conn = _reset_conn()
+    conn.execute("""
+        UPDATE password_reset_requests
+        SET status='approved', handled_by=?, handled_at=CURRENT_TIMESTAMP, temp_password=?
+        WHERE id=?
+    """, (handled_by, temp_pw, request_id))
+    conn.commit()
+    conn.close()
+    return {"username": row["username"], "temp_password": temp_pw}
+
+def reject_password_reset_request(request_id, handled_by="admin", note=""):
+    init_password_reset_table()
+    conn = _reset_conn()
+    conn.execute("""
+        UPDATE password_reset_requests
+        SET status='rejected', handled_by=?, handled_at=CURRENT_TIMESTAMP, note=?
+        WHERE id=?
+    """, (handled_by, note, request_id))
+    conn.commit()
+    conn.close()
+    return True
