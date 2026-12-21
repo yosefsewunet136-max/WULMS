@@ -1,15 +1,32 @@
-﻿# Ignore database folder (contains real user and lab data)
-data/
-
-# Ignore local backups
-backups/
-
-# Ignore Python cache
+﻿# Python
 __pycache__/
 *.pyc
+*.pyo
+*.egg-info/
 
-# Ignore temporary / patch scripts
-add_*.py
-clean_*.py
+# Backups & logs
+app_backup_*.py
+auth_backup_*.py
+database*.bak*
+samples*.bak*
+*.log
+backups/*.db
+
+# Streamlit
+.streamlit/secrets.toml
+
+# Database (data is local — never in git)
+data/*.db
+data/*.sqlite*
+data/*.sqlite3
+
+# One-off scripts
+diagnose_*.py
 fix_*.py
-check_*.py
+add_*.py
+patch.py
+write_app.py
+
+# OS
+.DS_Store
+Thumbs.db
